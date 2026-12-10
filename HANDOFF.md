@@ -9,9 +9,9 @@
 - **Repository:** `yoinked-relay` (public OSS repo; CLI binary: `yoink`)
 - **Branch:** `main`
 - **Active Milestone:** Milestone 1 — YOINK v0.1 (Phases 0–7)
-- **Last Verified State:** Phase 1 committed locally (`d973bde`); Phase 2 complete and verified locally (`typecheck`, `build`, `29/29` tests passing on Node `v26.15.0`); awaiting manual review before Phase 3 (remote push still pending GitHub OAuth `workflow` scope for `.github/workflows/ci.yml`)
+- **Last Verified State:** Phase 2 committed locally (`4cdd7ef`); Phase 3 complete and verified locally (`typecheck`, `build`, `39/39` tests passing on Node `v26.15.0`); awaiting manual review before Phase 4 (remote push still pending GitHub OAuth `workflow` scope for `.github/workflows/ci.yml`)
 - **Last Agent:** Antigravity
-- **Next Immediate Action:** Manual review & commit of Phase 2, then execute **Phase 3** (`src/shaper/body.ts`, `src/shaper/projector.ts`, `src/shaper/contract.ts`, `test/shaper.test.ts`).
+- **Next Immediate Action:** Manual review & commit of Phase 3, then execute **Phase 4** (`src/storage/snapshots.ts`, `src/engine/scheduler.ts`, `src/engine/relay.ts`, `test/pacing.test.ts`).
 
 ---
 
@@ -47,9 +47,9 @@
 - [x] Add `test/ledger.test.ts` (weighted cap, WAL/FULL read-back, child-process crash persistence, rollback atomicity between reservation & timestamp, per-budget pruning across 10m + 24h windows, `allowSnapshot: false` NULL payload)
 
 ### Phase 3: Bounded Body Reader, Edge Shaper & Contract Firewall (`src/shaper/`)
-- [ ] Implement `body.ts`: `readBoundedBody()` enforcing `max_body_bytes` via `Content-Length` + streaming chunks
-- [ ] Implement `projector.ts` and `contract.ts`: strict `resolvePath()`, root existence + explicit `root_type` enforcement (`array` vs `object`, rejecting scalars/mismatches), `type: "string" | "number" | "boolean" | "json"`, `optional`/`nullable`, whole-feed quarantine
-- [ ] Add `test/shaper.test.ts` (GeoJSON `properties.*` + sibling `geometry` json passthrough, `features: []` passes vs. missing `features` quarantines, array/object root mismatches, `"severity": 42`, `max_body_bytes`)
+- [x] Implement `body.ts`: `readBoundedBody()` enforcing `max_body_bytes` via `Content-Length` + streaming chunks
+- [x] Implement `projector.ts` and `contract.ts`: strict `resolvePath()`, root existence + explicit `root_type` enforcement (`array` vs `object`, rejecting scalars/mismatches), `type: "string" | "number" | "boolean" | "json"`, `optional`/`nullable`, whole-feed quarantine
+- [x] Add `test/shaper.test.ts` (GeoJSON `properties.*` + sibling `geometry` json passthrough, `features: []` passes vs. missing `features` quarantines, array/object root mismatches, `"severity": 42`, `max_body_bytes`)
 
 ### Phase 4: Demand Tracker, Shared Override Pacing & Unified Refresh Gate (`src/engine/`)
 - [ ] Define `SnapshotStore` interface (read, write, remove feed snapshot + temp files) + in-memory test double in `src/storage/snapshots.ts`
@@ -97,3 +97,4 @@
 | 2026-12-10 | Antigravity | Committed & pushed docs baseline (`a457d01`); completed Phase 0 bootstrap (`yoinked-relay`, `yoink` CLI bin, strict TS configs, `node-sqlite.d.ts`, CI matrix, `sqlite-smoke.test.ts`) | `typecheck`, `build`, and `vitest run` (`1/1` passed) on Node `v26.15.0` | Manual review & commit Phase 0, then Phase 1 |
 | 2026-12-10 | Antigravity | Committed Phase 0 locally (`080a65f`; push blocked on GitHub OAuth `workflow` scope); implemented Phase 1 (`src/config/duration.ts`, `env.ts`, `schema.ts`, `loader.ts`, `examples/noaa-weather.yoink.yaml`, `test/config.test.ts`) | `typecheck`, `build`, and `vitest run` (`17/17` passed) on Node `v26.15.0` | Manual review & commit Phase 1, push with `workflow` scope, then Phase 2 |
 | 2026-12-10 | Antigravity | Committed Phase 1 locally (`d973bde`); implemented Phase 2 (`src/ledger/db.ts`, `src/ledger/budget-ledger.ts`, `test/ledger.test.ts`) | `typecheck`, `build`, and `vitest run` (`29/29` passed) on Node `v26.15.0` | Manual review & commit Phase 2, then Phase 3 |
+| 2026-12-10 | Antigravity | Verified Phase 2 §4.4/§5.6 checks, added regression assertions, committed Phase 2 (`4cdd7ef`); implemented Phase 3 (`src/shaper/body.ts`, `projector.ts`, `contract.ts`, `test/shaper.test.ts`) | `typecheck`, `build`, and `vitest run` (`39/39` passed) on Node `v26.15.0` | Manual review & commit Phase 3, then Phase 4 |
