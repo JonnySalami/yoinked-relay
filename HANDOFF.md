@@ -1,0 +1,96 @@
+# YOINK — Dual-Agent Handoff & Execution Tracker (Blueprint v0.3)
+
+> **Single Source of Truth:** Read `FRAMEWORK.md` (Blueprint v0.3, targeting YOINK v0.1) before writing code. Never duplicate spec prose into this file—keep `HANDOFF.md` strictly limited to live state, completed phases, implementation decisions, and the next concrete slice.
+
+---
+
+## 1. Current State
+
+- **Repository:** `yoink` (public OSS repo)
+- **Branch:** `main`
+- **Active Milestone:** Milestone 1 — YOINK v0.1 (Phases 0–7)
+- **Last Verified State:** `FRAMEWORK.md` (Blueprint v0.3) frozen; Phase 0 not yet started
+- **Last Agent:** None (bootstrap)
+- **Next Immediate Action:** Execute **Phase 0** (`package.json`, lockfile, `tsconfig.json`, `src/types/node-sqlite.d.ts`, CI matrix, `test/sqlite-smoke.test.ts`).
+
+---
+
+## 2. Dual-Agent Operating Protocol (Claude Code <-> Antigravity)
+
+1. **Read first, zero duplication:** At session start, read `HANDOFF.md` and the active phase in `FRAMEWORK.md`. Never re-summarize `FRAMEWORK.md` into chat or this file.
+2. **One vertical phase per pass:** Complete one phase with passing `npm run typecheck` and `npm test` before moving to the next.
+3. **Human hand-test gate:** Do **not** commit or push until `npm run typecheck`, `npm test`, and manual verification pass.
+4. **Update before handoff:** Before ending a session or switching tools, update Section 1, Section 3 checkboxes, any new findings in Section 4, and add one row to Section 5.
+
+---
+
+## 3. Milestone 1 Task Board (Blueprint v0.3)
+
+### Phase 0: Repo Bootstrap, Toolchain & CI
+- [ ] Initialize `package.json` (`"type": "module"`, `"engines": { "node": ">=24.0.0" }`, `bin` for `yoink`, scripts `dev`, `demo`, `build`, `typecheck`, `test`)
+- [ ] Install deps (`hono`, `@hono/node-server`, `zod`, `yaml`) and devDeps (`typescript`, `@types/node`, `tsx`, `vitest`); commit `package-lock.json`
+- [ ] Configure strict `tsconfig.json` (`nodenext`, `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`)
+- [ ] Add required `src/types/node-sqlite.d.ts` (augments `node:sqlite` with `Database` and `Statement`)
+- [ ] Add `.gitignore`, thin `CLAUDE.md` / `GEMINI.md`, and `.github/workflows/ci.yml` (matrix: Node `24` and `26.15.0`)
+- [ ] Add `test/sqlite-smoke.test.ts` verifying Vitest resolves `node:sqlite` (`sqlite.Database ?? sqlite.DatabaseSync`)
+
+### Phase 1: Config Schema, Env Interpolation & Boot Invariants (`src/config/`)
+- [ ] Implement `duration.ts` (`parseDurationMs`, safe integer ms bounds)
+- [ ] Implement `env.ts` (`interpolateEnvVars` fail-fast on missing `${ENV_VAR}`, `redactUrl` masking query values)
+- [ ] Implement `schema.ts` + `loader.ts` (`target_utilization`, `max_body_bytes`, `type: "json"`, required `yoink.root_type: "array" | "object"`, array-only `min_items`, all §3.4 boot invariants)
+- [ ] Add initial `examples/noaa-weather.yoink.yaml` (copied from §3.1)
+- [ ] Add `test/config.test.ts` (including loading literal NOAA YAML, rejecting Markdown URLs, missing `root_type`, and object-root `min_items`)
+
+### Phase 2: SQLite Credit Ledger & Atomic Reservations (`src/ledger/`)
+- [ ] Implement `db.ts`: Node 24/26 adapter, `{ timeout: 250 }`, `PRAGMA journal_mode = WAL`, `synchronous = FULL`, `foreign_keys = ON`, read-back verification (`wal` + `2`) on file-backed DBs, `PRAGMA user_version = 1` schema versioning/migration guard, §4.2 DDL (including `storage_restricted` & `reuse_blocked`), and compile-time + runtime sync `runImmediateTransaction()`
+- [ ] Implement `budget-ledger.ts`: atomic `tryReserveCredit()` (checks `budget_backoff`, rolling window `used`, persisted `feed_state.last_attempt_at_ms` -> `pacing_wait`, inserts reservation + updates `last_attempt_at_ms` in same transaction), `finalizeReservation()`, `getBudgetStats()`, per-budget `pruneExpiredReservations()`, and §5.6 payload invalidation + `reuse_blocked` helpers
+- [ ] Add `test/ledger.test.ts` (weighted cap, WAL/FULL read-back, child-process crash persistence, rollback atomicity between reservation & timestamp, per-budget pruning across 10m + 24h windows, `allowSnapshot: false` NULL payload)
+
+### Phase 3: Bounded Body Reader, Edge Shaper & Contract Firewall (`src/shaper/`)
+- [ ] Implement `body.ts`: `readBoundedBody()` enforcing `max_body_bytes` via `Content-Length` + streaming chunks
+- [ ] Implement `projector.ts` and `contract.ts`: strict `resolvePath()`, root existence + explicit `root_type` enforcement (`array` vs `object`, rejecting scalars/mismatches), `type: "string" | "number" | "boolean" | "json"`, `optional`/`nullable`, whole-feed quarantine
+- [ ] Add `test/shaper.test.ts` (GeoJSON `properties.*` + sibling `geometry` json passthrough, `features: []` passes vs. missing `features` quarantines, array/object root mismatches, `"severity": 42`, `max_body_bytes`)
+
+### Phase 4: Demand Tracker, Shared Override Pacing & Unified Refresh Gate (`src/engine/`)
+- [ ] Define `SnapshotStore` interface (read, write, remove feed snapshot + temp files) + in-memory test double in `src/storage/snapshots.ts`
+- [ ] Implement `scheduler.ts`: single planner shared by scheduler/status/doctor (§6.2 `override_projected_credits`, `auto_target_credits`, `projected_hard_cap_headroom`, `no_auto_capacity`), `ACTIVE`/`SLEEPING` 1s sweep, immediate replanning, multi-feed staggering
+- [ ] Implement `relay.ts`: unified `refreshFeed()` gate (§6.3 single-flight registered before work starts, `redirect: "manual"`, `Cache-Control: no-store` handling & `reuse_blocked` cleanup/recovery per §5.6, `429` & `503` `Retry-After`, flicker-safe stale threshold, state precedence, cold-start wait + `Retry-After` on `503`, boot retention reconciliation, per-budget hourly pruning)
+- [ ] Add `test/pacing.test.ts` (1+5 weighted shared budget, combined override capacity deduction, sequential cold-read 500 gate, RAM-only restart attempt persistence, manual `302` redirect test, mixed-case `no-store` invalidation + recovery, stale threshold, status demand isolation, 10-way cold coalescing)
+
+### Phase 5: Hono Server & CLI (`src/server/`, `src/cli.ts`)
+- [ ] Implement `src/server/app.ts` (`/feeds/:feedId` + `X-Yoink-*` headers + `503` reasons/`Retry-After`, `/_yoink/status` using `remaining_credits` + §7.2 budget projections + optional `demo.mock_arrivals`, `/health`)
+- [ ] Implement `src/cli.ts` (`start --config`, `start --replay`, `start --demo [--port] [--db] [--reset]`, `doctor` with redacted URLs, header keys only, and aggregate override capacity warnings, graceful `SIGINT`/`SIGTERM` drain + close)
+- [ ] Add `test/server.test.ts` (headers, `404`, `503` reasons + `Retry-After`, `doctor` combined-override warning)
+
+### Phase 6: Bundled 3-Credit Demo, Ownership Guards & Independent Idle Test (`src/demo/`, `src/server/demo-routes.ts`)
+- [ ] Implement demo DB ownership check & reset (`PRAGMA application_id = 0x594F444D`, `demo_meta` table, read-only pre-check, refuse live/unmarked/symlink paths, PID-checked single-owner demo lock, live mode refuses marked demo DB)
+- [ ] Implement `mock-upstream.ts` with independent handler-entry `mock_arrivals` counter in `demo_meta` (arrivals 1/2/3 -> v1 / `"severity": 42` / v2) + separate always-healthy fixture for §8.4
+- [ ] Implement `demo-config.ts` (`max_credits: 3`, `window: "10m"`, `pacing_override: "10s"`, `idle_pause_after: "15s"`, `quarantine_backoff: "10m"`, `root_type: "array"`, `allow_snapshot: true`)
+- [ ] Implement `/demo/feed` and `/demo/status` static HTML views (labels Demo Pacing Override, displays `remaining_credits` and `demo.mock_arrivals`)
+- [ ] Add `test/demo-e2e.test.ts` (5-step walkthrough, §8.4 independent healthy-feed idle-pause test, ownership/reset safety tests, unsent-reservation arrival isolation) + manual browser walkthrough of `npm run demo`
+
+### Phase 7: Disk Snapshots, `--replay`, Live NOAA Verification & Launch README
+- [ ] Implement atomic `DiskSnapshotStore` in `src/storage/snapshots.ts` (including temp-copy cleanup and §5.6 fail-closed unlink handling) + `test/replay.test.ts` (retention toggle off cleanup, `no-store` + interrupted cleanup recovery, zero-fetch `--replay`, fresh-DB fixture fallback)
+- [ ] Verify live `https://api.weather.gov/alerts/active?area=CA` against NWS schema and finalize `examples/noaa-weather.yoink.yaml`; test `doctor`, `start`, and `--replay`
+- [ ] Write `README.md` (500-call hook, core guarantee, `--demo` walkthrough + §8.4 idle proof note, NOAA + `--replay` fixtures, architecture + honest idle-pause framing, brief Nginx/KrakenD/WireMock comparison below demo, Node 24/26 & `node:sqlite` RC note)
+- [ ] Confirm GitHub Actions CI matrix (Node 24 LTS & Node `26.15.0` LTS) green across `typecheck`, `build`, and all 8 test suites
+
+---
+
+## 4. Non-Negotiable Guardrails & Implementation Conventions
+
+- **Built-in `node:sqlite` only:** `sqlite.Database ?? sqlite.DatabaseSync` + required `src/types/node-sqlite.d.ts`. Never install `better-sqlite3` or `sqlite3`.
+- **SQLite durability & locking:** `{ timeout: 250 }` ms, WAL + `synchronous = FULL` (read-back verified on file DBs), `PRAGMA user_version = 1`, fail closed on error, never `await` inside `runImmediateTransaction()`.
+- **HTTP transport:** Always pass `redirect: "manual"`. Never follow redirects or issue automatic in-flight retries.
+- **Canonical naming:** `remaining_credits`, `retry_after_ms`, `demo_meta` (storing `schema_version` & `mock_arrivals`), and `demo: { mock_arrivals }` in `/_yoink/status` during `--demo`.
+- **Demand isolation:** `/_yoink/status`, `/health`, and `/demo/status` never touch `last_read_at` or wake a feed.
+- **Cross-platform test hygiene:** Close SQLite handles before deleting temp files/dirs in tests; use PID-checked stale-lock recovery for the demo owner lock; skip symlink creation tests gracefully when the OS restricts unprivileged symlinks.
+- **No unmeasured claims:** Never write unverified latency, savings percentages, or time guarantees in code or docs.
+
+---
+
+## 5. Session Log
+
+| Date | Agent | Completed | Verification | Next Step |
+|---|---|---|---|---|
+| 2026-12-10 | Setup | Froze `FRAMEWORK.md` (Blueprint v0.3) and aligned `HANDOFF.md` to Phases 0–7 | Blueprint v0.3 reviewed & locked | Execute Phase 0 |
