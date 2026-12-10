@@ -9,9 +9,9 @@
 - **Repository:** `yoinked-relay` (public OSS repo; CLI binary: `yoink`)
 - **Branch:** `main`
 - **Active Milestone:** Milestone 1 — YOINK v0.1 (Phases 0–7)
-- **Last Verified State:** Phase 2 committed locally (`4cdd7ef`); Phase 3 complete and verified locally (`typecheck`, `build`, `39/39` tests passing on Node `v26.15.0`); awaiting manual review before Phase 4 (remote push still pending GitHub OAuth `workflow` scope for `.github/workflows/ci.yml`)
+- **Last Verified State:** Phase 3 committed locally (`4d734bf`); Phase 4 complete and verified locally (`typecheck`, `build`, `52/52` tests passing on Node `v26.15.0`); awaiting manual review before Phase 5 (remote push still pending GitHub OAuth `workflow` scope for `.github/workflows/ci.yml`)
 - **Last Agent:** Antigravity
-- **Next Immediate Action:** Manual review & commit of Phase 3, then execute **Phase 4** (`src/storage/snapshots.ts`, `src/engine/scheduler.ts`, `src/engine/relay.ts`, `test/pacing.test.ts`).
+- **Next Immediate Action:** Manual review & commit of Phase 4, then execute **Phase 5** (`src/server/app.ts`, `src/cli.ts`, `test/server.test.ts`).
 
 ---
 
@@ -52,10 +52,10 @@
 - [x] Add `test/shaper.test.ts` (GeoJSON `properties.*` + sibling `geometry` json passthrough, `features: []` passes vs. missing `features` quarantines, array/object root mismatches, `"severity": 42`, `max_body_bytes`)
 
 ### Phase 4: Demand Tracker, Shared Override Pacing & Unified Refresh Gate (`src/engine/`)
-- [ ] Define `SnapshotStore` interface (read, write, remove feed snapshot + temp files) + in-memory test double in `src/storage/snapshots.ts`
-- [ ] Implement `scheduler.ts`: single planner shared by scheduler/status/doctor (§6.2 `override_projected_credits`, `auto_target_credits`, `projected_hard_cap_headroom`, `no_auto_capacity`), `ACTIVE`/`SLEEPING` 1s sweep, immediate replanning, multi-feed staggering
-- [ ] Implement `relay.ts`: unified `refreshFeed()` gate (§6.3 single-flight registered before work starts, `redirect: "manual"`, `Cache-Control: no-store` handling & `reuse_blocked` cleanup/recovery per §5.6, `429` & `503` `Retry-After`, flicker-safe stale threshold, state precedence, cold-start wait + `Retry-After` on `503`, boot retention reconciliation, per-budget hourly pruning)
-- [ ] Add `test/pacing.test.ts` (1+5 weighted shared budget, combined override capacity deduction, sequential cold-read 500 gate, RAM-only restart attempt persistence, manual `302` redirect test, mixed-case `no-store` invalidation + recovery, stale threshold, status demand isolation, 10-way cold coalescing)
+- [x] Define `SnapshotStore` interface (read, write, remove feed snapshot + temp files) + in-memory test double in `src/storage/snapshots.ts`
+- [x] Implement `scheduler.ts`: single planner shared by scheduler/status/doctor (§6.2 `override_projected_credits`, `auto_target_credits`, `projected_hard_cap_headroom`, `no_auto_capacity`), `ACTIVE`/`SLEEPING` 1s sweep, immediate replanning, multi-feed staggering
+- [x] Implement `relay.ts`: unified `refreshFeed()` gate (§6.3 single-flight registered before work starts, `redirect: "manual"`, `Cache-Control: no-store` handling & `reuse_blocked` cleanup/recovery per §5.6, `429` & `503` `Retry-After`, flicker-safe stale threshold, state precedence, cold-start wait + `Retry-After` on `503`, boot retention reconciliation, per-budget hourly pruning)
+- [x] Add `test/pacing.test.ts` (1+5 weighted shared budget, combined override capacity deduction, sequential cold-read 500 gate, RAM-only restart attempt persistence, manual `302` redirect test, mixed-case `no-store` invalidation + recovery, stale threshold, status demand isolation, 10-way cold coalescing)
 
 ### Phase 5: Hono Server & CLI (`src/server/`, `src/cli.ts`)
 - [ ] Implement `src/server/app.ts` (`/feeds/:feedId` + `X-Yoink-*` headers + `503` reasons/`Retry-After`, `/_yoink/status` using `remaining_credits` + §7.2 budget projections + optional `demo.mock_arrivals`, `/health`)
@@ -98,3 +98,4 @@
 | 2026-12-10 | Antigravity | Committed Phase 0 locally (`080a65f`; push blocked on GitHub OAuth `workflow` scope); implemented Phase 1 (`src/config/duration.ts`, `env.ts`, `schema.ts`, `loader.ts`, `examples/noaa-weather.yoink.yaml`, `test/config.test.ts`) | `typecheck`, `build`, and `vitest run` (`17/17` passed) on Node `v26.15.0` | Manual review & commit Phase 1, push with `workflow` scope, then Phase 2 |
 | 2026-12-10 | Antigravity | Committed Phase 1 locally (`d973bde`); implemented Phase 2 (`src/ledger/db.ts`, `src/ledger/budget-ledger.ts`, `test/ledger.test.ts`) | `typecheck`, `build`, and `vitest run` (`29/29` passed) on Node `v26.15.0` | Manual review & commit Phase 2, then Phase 3 |
 | 2026-12-10 | Antigravity | Verified Phase 2 §4.4/§5.6 checks, added regression assertions, committed Phase 2 (`4cdd7ef`); implemented Phase 3 (`src/shaper/body.ts`, `projector.ts`, `contract.ts`, `test/shaper.test.ts`) | `typecheck`, `build`, and `vitest run` (`39/39` passed) on Node `v26.15.0` | Manual review & commit Phase 3, then Phase 4 |
+| 2026-12-10 | Antigravity | Verified Phase 3 checks, added regression tests, committed Phase 3 (`4d734bf`); implemented Phase 4 (`src/storage/snapshots.ts`, `src/engine/scheduler.ts`, `src/engine/relay.ts`, `test/pacing.test.ts`) | `typecheck`, `build`, and `vitest run` (`52/52` passed) on Node `v26.15.0` | Manual review & commit Phase 4, then Phase 5 |
