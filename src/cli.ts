@@ -22,7 +22,7 @@ import { BudgetLedger } from "./ledger/budget-ledger.js";
 import { openDatabase, type SqliteDatabase } from "./ledger/db.js";
 import { createApp } from "./server/app.js";
 import { mountDemoRoutes } from "./server/demo-routes.js";
-import { InMemorySnapshotStore, type SnapshotStore } from "./storage/snapshots.js";
+import { DiskSnapshotStore, type SnapshotStore } from "./storage/snapshots.js";
 
 export interface StartLiveOrReplayCommand {
   kind: "start";
@@ -492,8 +492,8 @@ export async function startRelayServer(
 
   try {
     const ledger = new BudgetLedger(db);
-    // Real atomic DiskSnapshotStore is wired in Phase 7
-    const snapshotStore = options.snapshotStore ?? new InMemorySnapshotStore();
+    const snapshotStore =
+      options.snapshotStore ?? new DiskSnapshotStore(config.server.snapshot_dir);
     engine = new RelayEngine({
       config,
       ledger,

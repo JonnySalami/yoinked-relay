@@ -2,17 +2,15 @@ import { createHash } from "node:crypto";
 import {
   closeSync,
   constants,
-  existsSync,
   lstatSync,
   mkdirSync,
   openSync,
-  readdirSync,
   readFileSync,
-  renameSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import type { RootType } from "../config/schema.js";
 import {
   applyDurabilityAndSchema,
   DatabaseOwnershipError,
@@ -23,7 +21,11 @@ import {
   SQLITE_BUSY_TIMEOUT_MS,
   type SqliteDatabase,
 } from "../ledger/db.js";
-import type { SnapshotRecord, SnapshotStore } from "../storage/snapshots.js";
+import {
+  DiskSnapshotStore,
+  type SnapshotRecord,
+  type SnapshotStore,
+} from "../storage/snapshots.js";
 
 export const DEMO_FEED_ID = "demo_alerts";
 export const DEMO_BUDGET_NAME = "demo_budget";
@@ -239,13 +241,15 @@ export function acquireDemoOwnerLock(absDbPath: string): DemoOwnerLock {
 
 /**
  * Dedicated snapshot store strictly scoped to `demo_alerts` inside the demo's
- * isolated snapshot directory. Refuses symlinks and never touches adjacent fixtures.
+ * isolated snapshot directory. Delegates atomic + symlink-safe I/O to DiskSnapshotStore.
  */
 export class DemoSnapshotStore implements SnapshotStore {
-  private readonly snapshotDir: string;
+  private readonly inner: DiskSnapshotStore;
 
   constructor(snapshotDir: string) {
-    this.snapshotDir = resolve(snapshotDir);
+    this.inner = new DiskSnapshotStore(snapshotDir, {
+      allowedFeedIds: new Set([DEMO_FEED_ID]),
+    });
   }
 
   private assertAllowedFeed(feedId: string): void {
@@ -256,63 +260,32 @@ export class DemoSnapshotStore implements SnapshotStore {
     }
   }
 
-  private snapshotFilePath(feedId: string): string {
+  read(feedId: string, expectedRootType?: RootType): SnapshotRecord | null {
     this.assertAllowedFeed(feedId);
-    return join(this.snapshotDir, `${feedId}.json`);
-  }
-
-  read(feedId: string): SnapshotRecord | null {
-    const filePath = this.snapshotFilePath(feedId);
-    assertPathNotSymlink(this.snapshotDir, "demo snapshot directory");
-    assertPathNotSymlink(filePath, "demo snapshot file");
-    if (!existsSync(filePath)) {
-      return null;
-    }
-    try {
-      const raw = readFileSync(filePath, "utf8");
-      return JSON.parse(raw) as SnapshotRecord;
-    } catch {
-      return null;
-    }
+    return this.inner.read(feedId, expectedRootType);
   }
 
   write(record: SnapshotRecord): void {
-    const filePath = this.snapshotFilePath(record.feed_id);
-    assertExistingAncestorsNotSymlinks(this.snapshotDir);
-    assertPathNotSymlink(this.snapshotDir, "demo snapshot directory");
-    assertPathNotSymlink(filePath, "demo snapshot file");
-    mkdirSync(this.snapshotDir, { recursive: true });
-
-    const tmpPath = join(
-      this.snapshotDir,
-      `${record.feed_id}.tmp.${process.pid}.${Date.now()}`,
-    );
-    assertPathNotSymlink(tmpPath, "demo snapshot temp file");
-    writeFileSync(tmpPath, JSON.stringify(record), "utf8");
-    renameSync(tmpPath, filePath);
+    this.assertAllowedFeed(record.feed_id);
+    try {
+      this.inner.write(record);
+    } catch (err) {
+      if (err instanceof Error && /symlink/i.test(err.message)) {
+        throw new DatabaseOwnershipError(err.message);
+      }
+      throw err;
+    }
   }
 
   removeFeedAndTemps(feedId: string): void {
-    const filePath = this.snapshotFilePath(feedId);
-    assertPathNotSymlink(this.snapshotDir, "demo snapshot directory");
-    assertPathNotSymlink(filePath, "demo snapshot file");
-
-    if (existsSync(filePath)) {
-      unlinkSync(filePath);
-    }
-
-    if (!existsSync(this.snapshotDir)) {
-      return;
-    }
-
-    const prefix = `${feedId}.tmp.`;
-    for (const entry of readdirSync(this.snapshotDir)) {
-      if (!entry.startsWith(prefix)) {
-        continue;
+    this.assertAllowedFeed(feedId);
+    try {
+      this.inner.removeFeedAndTemps(feedId);
+    } catch (err) {
+      if (err instanceof Error && /symlink/i.test(err.message)) {
+        throw new DatabaseOwnershipError(err.message);
       }
-      const candidate = join(this.snapshotDir, entry);
-      assertPathNotSymlink(candidate, "demo snapshot temp file");
-      unlinkSync(candidate);
+      throw err;
     }
   }
 }

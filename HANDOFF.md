@@ -9,9 +9,9 @@
 - **Repository:** `yoinked-relay` (public OSS repo; CLI binary: `yoink`)
 - **Branch:** `main`
 - **Active Milestone:** Milestone 1 — YOINK v0.1 (Phases 0–7)
-- **Last Verified State:** Phase 5 committed locally (`3f3b04d`); Phase 6 automated implementation & tests complete (`typecheck`, `build`, `69/69` tests passing on Node `v26.15.0`); awaiting manual review & live browser walkthrough of `npm run demo` before committing Phase 6 and starting Phase 7 (remote push still pending GitHub OAuth `workflow` scope for `.github/workflows/ci.yml`)
+- **Last Verified State:** Phase 6 committed locally (`b7f6f21`, live browser walkthrough passed); Phase 7 complete and verified locally (`typecheck`, `build`, all 8 test suites `75/75` passing, live NOAA NWS check + `doctor`/`start`/`--replay` smoke check passed, launch `README.md` written); awaiting final manual review & commit before pushing `main` (requires GitHub `workflow` scope for `.github/workflows/ci.yml`) to verify the Node 24/26 CI matrix
 - **Last Agent:** Antigravity
-- **Next Immediate Action:** Manual review & live browser walkthrough of `npm run demo` (`http://127.0.0.1:8787/demo/status` + `/demo/feed`), commit Phase 6, then execute **Phase 7** (atomic `DiskSnapshotStore`, `test/replay.test.ts`, live NWS schema check, launch `README.md`, CI matrix green).
+- **Next Immediate Action:** Final manual review & commit of Phase 7, then push `main` with `workflow` scope and confirm the GitHub Actions CI matrix (Node `24` & `26.15.0`) is green across `typecheck`, `build`, and all 8 test suites.
 
 ---
 
@@ -70,10 +70,10 @@
 - [x] Add `test/demo-e2e.test.ts` (5-step walkthrough, §8.4 independent healthy-feed idle-pause test, ownership/reset safety tests, unsent-reservation arrival isolation) + manual browser walkthrough of `npm run demo` verified
 
 ### Phase 7: Disk Snapshots, `--replay`, Live NOAA Verification & Launch README
-- [ ] Implement atomic `DiskSnapshotStore` in `src/storage/snapshots.ts` (including temp-copy cleanup and §5.6 fail-closed unlink handling) + `test/replay.test.ts` (retention toggle off cleanup, `no-store` + interrupted cleanup recovery, zero-fetch `--replay`, fresh-DB fixture fallback)
-- [ ] Verify live `https://api.weather.gov/alerts/active?area=CA` against NWS schema and finalize `examples/noaa-weather.yoink.yaml`; test `doctor`, `start`, and `--replay`
-- [ ] Write `README.md` (500-call hook, core guarantee, `--demo` walkthrough + §8.4 idle proof note, NOAA + `--replay` fixtures, architecture + honest idle-pause framing, brief Nginx/KrakenD/WireMock comparison below demo, Node 24/26 & `node:sqlite` RC note)
-- [ ] Confirm GitHub Actions CI matrix (Node 24 LTS & Node `26.15.0` LTS) green across `typecheck`, `build`, and all 8 test suites
+- [x] Implement atomic `DiskSnapshotStore` in `src/storage/snapshots.ts` (including temp-copy cleanup and §5.6 fail-closed unlink handling) + `test/replay.test.ts` (retention toggle off cleanup, `no-store` + interrupted cleanup recovery, zero-fetch `--replay`, fresh-DB fixture fallback)
+- [x] Verify live `https://api.weather.gov/alerts/active?area=CA` against NWS schema and finalize `examples/noaa-weather.yoink.yaml`; test `doctor`, `start`, and `--replay`
+- [x] Write `README.md` (500-call hook, core guarantee, `--demo` walkthrough + §8.4 idle proof note, NOAA + `--replay` fixtures, architecture + honest idle-pause framing, brief Nginx/KrakenD/WireMock comparison below demo, Node 24/26 & `node:sqlite` RC note)
+- [ ] Confirm GitHub Actions CI matrix (Node 24 LTS & Node `26.15.0` LTS) green across `typecheck`, `build`, and all 8 test suites *(pending commit & push of `main` with `workflow` scope)*
 
 ---
 
@@ -101,3 +101,4 @@
 | 2026-12-10 | Antigravity | Verified Phase 3 checks, added regression tests, committed Phase 3 (`4d734bf`); implemented Phase 4 (`src/storage/snapshots.ts`, `src/engine/scheduler.ts`, `src/engine/relay.ts`, `test/pacing.test.ts`) | `typecheck`, `build`, and `vitest run` (`52/52` passed) on Node `v26.15.0` | Manual review & commit Phase 4, then Phase 5 |
 | 2026-12-10 | Antigravity | Verified Phase 4 checks, added shutdown/replay/no-store tests, committed Phase 4 (`0d82828`); implemented Phase 5 (`src/server/app.ts`, `src/cli.ts`, `test/server.test.ts`) | `typecheck`, `build`, `vitest run` (`61/61` passed), and `dist/cli.js doctor` on Node `v26.15.0` | Manual review & commit Phase 5, then Phase 6 |
 | 2026-12-10 | Antigravity | Verified Phase 5 checks, committed Phase 5 (`3f3b04d`); implemented Phase 6 (`src/demo/demo-db.ts`, `demo-config.ts`, `mock-upstream.ts`, `src/server/demo-routes.ts`, `--demo` CLI wiring, `test/demo-e2e.test.ts`) | `typecheck`, `build`, and `vitest run` (`69/69` passed) on Node `v26.15.0` | Manual review & live browser walkthrough of `npm run demo`, then commit Phase 6 and start Phase 7 |
+| 2026-12-10 | Antigravity | Committed Phase 6 (`b7f6f21`, live browser walkthrough passed); implemented Phase 7 (`DiskSnapshotStore`, CLI/demo unification, `test/replay.test.ts`, live NOAA NWS verification of 14 CA alerts + `doctor`/`start`/`--replay` smoke check, launch `README.md`) | `typecheck`, `build`, `vitest run` (`8` suites, `75/75` passed), and live NOAA check on Node `v26.15.0` | Final manual review & commit Phase 7, push `main` with `workflow` scope, verify Node 24/26 CI matrix |
