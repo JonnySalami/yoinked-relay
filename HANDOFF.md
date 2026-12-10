@@ -9,9 +9,9 @@
 - **Repository:** `yoinked-relay` (public OSS repo; CLI binary: `yoink`)
 - **Branch:** `main`
 - **Active Milestone:** Milestone 1 — YOINK v0.1 (Phases 0–7)
-- **Last Verified State:** Phase 3 committed locally (`4d734bf`); Phase 4 complete and verified locally (`typecheck`, `build`, `52/52` tests passing on Node `v26.15.0`); awaiting manual review before Phase 5 (remote push still pending GitHub OAuth `workflow` scope for `.github/workflows/ci.yml`)
+- **Last Verified State:** Phase 4 committed locally (`0d82828`); Phase 5 complete and verified locally (`typecheck`, `build`, `61/61` tests passing + `dist/cli.js doctor` verified on Node `v26.15.0`); awaiting manual review before Phase 6 (remote push still pending GitHub OAuth `workflow` scope for `.github/workflows/ci.yml`)
 - **Last Agent:** Antigravity
-- **Next Immediate Action:** Manual review & commit of Phase 4, then execute **Phase 5** (`src/server/app.ts`, `src/cli.ts`, `test/server.test.ts`).
+- **Next Immediate Action:** Manual review & commit of Phase 5, then execute **Phase 6** (`src/demo/demo-config.ts`, `src/demo/mock-upstream.ts`, `src/server/demo-routes.ts`, demo ownership/lock/reset wiring, `test/demo-e2e.test.ts`).
 
 ---
 
@@ -58,9 +58,9 @@
 - [x] Add `test/pacing.test.ts` (1+5 weighted shared budget, combined override capacity deduction, sequential cold-read 500 gate, RAM-only restart attempt persistence, manual `302` redirect test, mixed-case `no-store` invalidation + recovery, stale threshold, status demand isolation, 10-way cold coalescing)
 
 ### Phase 5: Hono Server & CLI (`src/server/`, `src/cli.ts`)
-- [ ] Implement `src/server/app.ts` (`/feeds/:feedId` + `X-Yoink-*` headers + `503` reasons/`Retry-After`, `/_yoink/status` using `remaining_credits` + §7.2 budget projections + optional `demo.mock_arrivals`, `/health`)
-- [ ] Implement `src/cli.ts` (`start --config`, `start --replay`, `start --demo [--port] [--db] [--reset]`, `doctor` with redacted URLs, header keys only, and aggregate override capacity warnings, graceful `SIGINT`/`SIGTERM` drain + close)
-- [ ] Add `test/server.test.ts` (headers, `404`, `503` reasons + `Retry-After`, `doctor` combined-override warning)
+- [x] Implement `src/server/app.ts` (`/feeds/:feedId` + `X-Yoink-*` headers + `503` reasons/`Retry-After`, `/_yoink/status` using `remaining_credits` + §7.2 budget projections + optional `demo.mock_arrivals`, `/health`)
+- [x] Implement `src/cli.ts` (`start --config`, `start --replay`, `start --demo [--port] [--db] [--reset]`, `doctor` with redacted URLs, header keys only, and aggregate override capacity warnings, graceful `SIGINT`/`SIGTERM` drain + close)
+- [x] Add `test/server.test.ts` (headers, `404`, `503` reasons + `Retry-After`, `doctor` combined-override warning)
 
 ### Phase 6: Bundled 3-Credit Demo, Ownership Guards & Independent Idle Test (`src/demo/`, `src/server/demo-routes.ts`)
 - [ ] Implement demo DB ownership check & reset (`PRAGMA application_id = 0x594F444D`, `demo_meta` table, read-only pre-check, refuse live/unmarked/symlink paths, PID-checked single-owner demo lock, live mode refuses marked demo DB)
@@ -99,3 +99,4 @@
 | 2026-12-10 | Antigravity | Committed Phase 1 locally (`d973bde`); implemented Phase 2 (`src/ledger/db.ts`, `src/ledger/budget-ledger.ts`, `test/ledger.test.ts`) | `typecheck`, `build`, and `vitest run` (`29/29` passed) on Node `v26.15.0` | Manual review & commit Phase 2, then Phase 3 |
 | 2026-12-10 | Antigravity | Verified Phase 2 §4.4/§5.6 checks, added regression assertions, committed Phase 2 (`4cdd7ef`); implemented Phase 3 (`src/shaper/body.ts`, `projector.ts`, `contract.ts`, `test/shaper.test.ts`) | `typecheck`, `build`, and `vitest run` (`39/39` passed) on Node `v26.15.0` | Manual review & commit Phase 3, then Phase 4 |
 | 2026-12-10 | Antigravity | Verified Phase 3 checks, added regression tests, committed Phase 3 (`4d734bf`); implemented Phase 4 (`src/storage/snapshots.ts`, `src/engine/scheduler.ts`, `src/engine/relay.ts`, `test/pacing.test.ts`) | `typecheck`, `build`, and `vitest run` (`52/52` passed) on Node `v26.15.0` | Manual review & commit Phase 4, then Phase 5 |
+| 2026-12-10 | Antigravity | Verified Phase 4 checks, added shutdown/replay/no-store tests, committed Phase 4 (`0d82828`); implemented Phase 5 (`src/server/app.ts`, `src/cli.ts`, `test/server.test.ts`) | `typecheck`, `build`, `vitest run` (`61/61` passed), and `dist/cli.js doctor` on Node `v26.15.0` | Manual review & commit Phase 5, then Phase 6 |
