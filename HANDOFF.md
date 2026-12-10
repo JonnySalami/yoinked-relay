@@ -6,12 +6,12 @@
 
 ## 1. Current State
 
-- **Repository:** `yoink` (public OSS repo)
+- **Repository:** `yoinked-relay` (public OSS repo; CLI binary: `yoink`)
 - **Branch:** `main`
 - **Active Milestone:** Milestone 1 — YOINK v0.1 (Phases 0–7)
-- **Last Verified State:** `FRAMEWORK.md` (Blueprint v0.3) frozen; Phase 0 not yet started
-- **Last Agent:** None (bootstrap)
-- **Next Immediate Action:** Execute **Phase 0** (`package.json`, lockfile, `tsconfig.json`, `src/types/node-sqlite.d.ts`, CI matrix, `test/sqlite-smoke.test.ts`).
+- **Last Verified State:** Phase 0 complete and verified locally (`npm run typecheck`, `npm run build`, `npm test` green on Node `v26.15.0`); awaiting manual review and commit before starting Phase 1
+- **Last Agent:** Antigravity
+- **Next Immediate Action:** Manual review & commit of Phase 0, then execute **Phase 1** (`src/config/` + `examples/noaa-weather.yoink.yaml` + `test/config.test.ts`).
 
 ---
 
@@ -27,12 +27,12 @@
 ## 3. Milestone 1 Task Board (Blueprint v0.3)
 
 ### Phase 0: Repo Bootstrap, Toolchain & CI
-- [ ] Initialize `package.json` (`"type": "module"`, `"engines": { "node": ">=24.0.0" }`, `bin` for `yoink`, scripts `dev`, `demo`, `build`, `typecheck`, `test`)
-- [ ] Install deps (`hono`, `@hono/node-server`, `zod`, `yaml`) and devDeps (`typescript`, `@types/node`, `tsx`, `vitest`); commit `package-lock.json`
-- [ ] Configure strict `tsconfig.json` (`nodenext`, `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`)
-- [ ] Add required `src/types/node-sqlite.d.ts` (augments `node:sqlite` with `Database` and `Statement`)
-- [ ] Add `.gitignore`, thin `CLAUDE.md` / `GEMINI.md`, and `.github/workflows/ci.yml` (matrix: Node `24` and `26.15.0`)
-- [ ] Add `test/sqlite-smoke.test.ts` verifying Vitest resolves `node:sqlite` (`sqlite.Database ?? sqlite.DatabaseSync`)
+- [x] Initialize `package.json` (`"type": "module"`, `"engines": { "node": ">=24.0.0" }`, `bin` for `yoink`, scripts `dev`, `demo`, `build`, `typecheck`, `test`)
+- [x] Install deps (`hono`, `@hono/node-server`, `zod`, `yaml`) and devDeps (`typescript`, `@types/node`, `tsx`, `vitest`); `package-lock.json` generated (pending commit after manual review)
+- [x] Configure strict `tsconfig.json` (`nodenext`, `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`) and `tsconfig.build.json`
+- [x] Add required `src/types/node-sqlite.d.ts` (augments `node:sqlite` with `Database` and `Statement`)
+- [x] Add `.gitignore`, thin `CLAUDE.md` / `GEMINI.md`, and `.github/workflows/ci.yml` (matrix: Node `24` and `26.15.0`)
+- [x] Add `test/sqlite-smoke.test.ts` verifying Vitest resolves `node:sqlite` (`sqlite.Database ?? sqlite.DatabaseSync`)
 
 ### Phase 1: Config Schema, Env Interpolation & Boot Invariants (`src/config/`)
 - [ ] Implement `duration.ts` (`parseDurationMs`, safe integer ms bounds)
@@ -94,3 +94,4 @@
 | Date | Agent | Completed | Verification | Next Step |
 |---|---|---|---|---|
 | 2026-12-10 | Setup | Froze `FRAMEWORK.md` (Blueprint v0.3) and aligned `HANDOFF.md` to Phases 0–7 | Blueprint v0.3 reviewed & locked | Execute Phase 0 |
+| 2026-12-10 | Antigravity | Committed & pushed docs baseline (`a457d01`); completed Phase 0 bootstrap (`yoinked-relay`, `yoink` CLI bin, strict TS configs, `node-sqlite.d.ts`, CI matrix, `sqlite-smoke.test.ts`) | `typecheck`, `build`, and `vitest run` (`1/1` passed) on Node `v26.15.0` | Manual review & commit Phase 0, then Phase 1 |
