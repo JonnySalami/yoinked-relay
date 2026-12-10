@@ -1,0 +1,57 @@
+server:
+  host: "127.0.0.1"
+  port: 8787
+  db_path: "./data/yoink.db"
+  snapshot_dir: "./data/snapshots"
+
+budgets:
+  noaa_public:
+    max_credits: 500
+    window: "24h"                 # Duration string: <positive integer><s|m|h|d>
+    target_utilization: 0.9       # Float in (0, 1.0]; default 0.9 reserves 10% headroom
+
+feeds:
+  weather_alerts:
+    upstream: "https://api.weather.gov/alerts/active?area=CA"
+    budget: "noaa_public"
+    cost: 1                       # Integer >= 1; must be <= budget.max_credits
+    timeout_ms: 8000              # Integer >= 100 (default: 8000)
+    max_body_bytes: 10485760      # Integer >= 1024 (default: 10 MiB)
+    idle_pause_after: "5m"        # Duration string
+    quarantine_backoff: "60s"     # Optional duration string (default: "60s")
+    pacing_override: null         # Optional fixed interval; consumes shared pacing capacity
+    headers:
+      User-Agent: "yoink-relay/0.1"
+      Accept: "application/geo+json"
+      # Authorization: "Bearer ${API_TOKEN}"   # Supports ${ENV_VAR} interpolation
+    retention:
+      allow_snapshot: true        # Explicit operator opt-in (default: false)
+    yoink:
+      root: "features"            # Required dot-path to root value; must exist in JSON
+      root_type: "array"          # Required: "array" or "object"; fixes the output shape
+      # item_path: "properties"   # Optional; omit when projecting sibling keys like geometry
+      fields:
+        id:
+          path: "properties.id"
+          type: "string"
+        event:
+          path: "properties.event"
+          type: "string"
+        severity:
+          path: "properties.severity"
+          type: "string"
+        headline:
+          path: "properties.headline"
+          type: "string"
+          optional: true          # Key may be omitted/undefined (default: false)
+          nullable: true          # Value may be explicit null (default: false)
+        expires:
+          path: "properties.expires"
+          type: "string"
+          nullable: true
+        geometry:
+          path: "geometry"
+          type: "json"            # Raw JSON passthrough; still enforces optional/nullable
+          nullable: true
+    contract:
+      min_items: 0                # Integer >= 0 (default: 0); applies when root is an array

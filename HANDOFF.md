@@ -9,9 +9,9 @@
 - **Repository:** `yoinked-relay` (public OSS repo; CLI binary: `yoink`)
 - **Branch:** `main`
 - **Active Milestone:** Milestone 1 — YOINK v0.1 (Phases 0–7)
-- **Last Verified State:** Phase 0 complete and verified locally (`npm run typecheck`, `npm run build`, `npm test` green on Node `v26.15.0`); awaiting manual review and commit before starting Phase 1
+- **Last Verified State:** Phase 0 committed locally (`080a65f`, push pending GitHub OAuth `workflow` scope for `.github/workflows/ci.yml`); Phase 1 complete and verified locally (`typecheck`, `build`, `17/17` tests passing on Node `v26.15.0`); awaiting manual review before Phase 2
 - **Last Agent:** Antigravity
-- **Next Immediate Action:** Manual review & commit of Phase 0, then execute **Phase 1** (`src/config/` + `examples/noaa-weather.yoink.yaml` + `test/config.test.ts`).
+- **Next Immediate Action:** Manual review & commit of Phase 1 (and push with `workflow` scope), then execute **Phase 2** (`src/ledger/db.ts`, `src/ledger/budget-ledger.ts`, `test/ledger.test.ts`).
 
 ---
 
@@ -28,18 +28,18 @@
 
 ### Phase 0: Repo Bootstrap, Toolchain & CI
 - [x] Initialize `package.json` (`"type": "module"`, `"engines": { "node": ">=24.0.0" }`, `bin` for `yoink`, scripts `dev`, `demo`, `build`, `typecheck`, `test`)
-- [x] Install deps (`hono`, `@hono/node-server`, `zod`, `yaml`) and devDeps (`typescript`, `@types/node`, `tsx`, `vitest`); `package-lock.json` generated (pending commit after manual review)
+- [x] Install deps (`hono`, `@hono/node-server`, `zod`, `yaml`) and devDeps (`typescript`, `@types/node`, `tsx`, `vitest`); committed `package-lock.json` (`080a65f`)
 - [x] Configure strict `tsconfig.json` (`nodenext`, `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`) and `tsconfig.build.json`
 - [x] Add required `src/types/node-sqlite.d.ts` (augments `node:sqlite` with `Database` and `Statement`)
 - [x] Add `.gitignore`, thin `CLAUDE.md` / `GEMINI.md`, and `.github/workflows/ci.yml` (matrix: Node `24` and `26.15.0`)
 - [x] Add `test/sqlite-smoke.test.ts` verifying Vitest resolves `node:sqlite` (`sqlite.Database ?? sqlite.DatabaseSync`)
 
 ### Phase 1: Config Schema, Env Interpolation & Boot Invariants (`src/config/`)
-- [ ] Implement `duration.ts` (`parseDurationMs`, safe integer ms bounds)
-- [ ] Implement `env.ts` (`interpolateEnvVars` fail-fast on missing `${ENV_VAR}`, `redactUrl` masking query values)
-- [ ] Implement `schema.ts` + `loader.ts` (`target_utilization`, `max_body_bytes`, `type: "json"`, required `yoink.root_type: "array" | "object"`, array-only `min_items`, all §3.4 boot invariants)
-- [ ] Add initial `examples/noaa-weather.yoink.yaml` (copied from §3.1)
-- [ ] Add `test/config.test.ts` (including loading literal NOAA YAML, rejecting Markdown URLs, missing `root_type`, and object-root `min_items`)
+- [x] Implement `duration.ts` (`parseDurationMs`, safe integer ms bounds)
+- [x] Implement `env.ts` (`interpolateEnvVars` fail-fast on missing `${ENV_VAR}`, `redactUrl` masking query values)
+- [x] Implement `schema.ts` + `loader.ts` (`target_utilization`, `max_body_bytes`, `type: "json"`, required `yoink.root_type: "array" | "object"`, array-only `min_items`, all §3.4 boot invariants)
+- [x] Add initial `examples/noaa-weather.yoink.yaml` (copied from §3.1)
+- [x] Add `test/config.test.ts` (including loading literal NOAA YAML, rejecting Markdown URLs, missing `root_type`, and object-root `min_items`)
 
 ### Phase 2: SQLite Credit Ledger & Atomic Reservations (`src/ledger/`)
 - [ ] Implement `db.ts`: Node 24/26 adapter, `{ timeout: 250 }`, `PRAGMA journal_mode = WAL`, `synchronous = FULL`, `foreign_keys = ON`, read-back verification (`wal` + `2`) on file-backed DBs, `PRAGMA user_version = 1` schema versioning/migration guard, §4.2 DDL (including `storage_restricted` & `reuse_blocked`), and compile-time + runtime sync `runImmediateTransaction()`
@@ -95,3 +95,4 @@
 |---|---|---|---|---|
 | 2026-12-10 | Setup | Froze `FRAMEWORK.md` (Blueprint v0.3) and aligned `HANDOFF.md` to Phases 0–7 | Blueprint v0.3 reviewed & locked | Execute Phase 0 |
 | 2026-12-10 | Antigravity | Committed & pushed docs baseline (`a457d01`); completed Phase 0 bootstrap (`yoinked-relay`, `yoink` CLI bin, strict TS configs, `node-sqlite.d.ts`, CI matrix, `sqlite-smoke.test.ts`) | `typecheck`, `build`, and `vitest run` (`1/1` passed) on Node `v26.15.0` | Manual review & commit Phase 0, then Phase 1 |
+| 2026-12-10 | Antigravity | Committed Phase 0 locally (`080a65f`; push blocked on GitHub OAuth `workflow` scope); implemented Phase 1 (`src/config/duration.ts`, `env.ts`, `schema.ts`, `loader.ts`, `examples/noaa-weather.yoink.yaml`, `test/config.test.ts`) | `typecheck`, `build`, and `vitest run` (`17/17` passed) on Node `v26.15.0` | Manual review & commit Phase 1, push with `workflow` scope, then Phase 2 |
