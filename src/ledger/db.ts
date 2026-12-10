@@ -356,6 +356,34 @@ function assertNotDemoDatabase(dbPath: string): void {
   }
 }
 
+export function applyDurabilityAndSchema(
+  db: SqliteDatabase,
+  dbPath: string,
+): void {
+  const inMemory = isInMemoryDbPath(dbPath);
+
+  db.exec("PRAGMA journal_mode = WAL");
+  db.exec("PRAGMA synchronous = FULL");
+  db.exec("PRAGMA foreign_keys = ON");
+
+  if (!inMemory) {
+    const effectiveJournalMode = String(
+      readPragmaSingleValue(db, "journal_mode") ?? "",
+    ).toLowerCase();
+    const effectiveSynchronous = Number(
+      readPragmaSingleValue(db, "synchronous") ?? -1,
+    );
+
+    if (effectiveJournalMode !== "wal" || effectiveSynchronous !== 2) {
+      throw new Error(
+        `Failed to establish required SQLite durability settings on "${dbPath}" (expected journal_mode=wal, synchronous=2; got journal_mode=${effectiveJournalMode}, synchronous=${effectiveSynchronous}).`,
+      );
+    }
+  }
+
+  initializeSchema(db);
+}
+
 export function openDatabase(
   dbPath: string,
   options: OpenDatabaseOptions = {},
@@ -381,26 +409,7 @@ export function openDatabase(
       }
     }
 
-    db.exec("PRAGMA journal_mode = WAL");
-    db.exec("PRAGMA synchronous = FULL");
-    db.exec("PRAGMA foreign_keys = ON");
-
-    if (!inMemory) {
-      const effectiveJournalMode = String(
-        readPragmaSingleValue(db, "journal_mode") ?? "",
-      ).toLowerCase();
-      const effectiveSynchronous = Number(
-        readPragmaSingleValue(db, "synchronous") ?? -1,
-      );
-
-      if (effectiveJournalMode !== "wal" || effectiveSynchronous !== 2) {
-        throw new Error(
-          `Failed to establish required SQLite durability settings on "${dbPath}" (expected journal_mode=wal, synchronous=2; got journal_mode=${effectiveJournalMode}, synchronous=${effectiveSynchronous}).`,
-        );
-      }
-    }
-
-    initializeSchema(db);
+    applyDurabilityAndSchema(db, dbPath);
     return db;
   } catch (err) {
     try {

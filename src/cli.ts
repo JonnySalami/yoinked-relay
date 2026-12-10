@@ -7,11 +7,21 @@ import { serve, type ServerType } from "@hono/node-server";
 import { redactUrl } from "./config/env.js";
 import { formatConfigError, loadConfigFile } from "./config/loader.js";
 import type { NormalizedConfig } from "./config/schema.js";
+import { buildDemoConfig } from "./demo/demo-config.js";
+import {
+  openVerifiedDemoDatabase,
+  type VerifiedDemoDatabase,
+} from "./demo/demo-db.js";
+import {
+  startScriptedDemoMock,
+  type MockUpstreamHandle,
+} from "./demo/mock-upstream.js";
 import { RelayEngine, type RelayMode } from "./engine/relay.js";
-import { planBudget, type BudgetPlan } from "./engine/scheduler.js";
+import { planBudget, type BudgetPlan, type TimerAdapter } from "./engine/scheduler.js";
 import { BudgetLedger } from "./ledger/budget-ledger.js";
 import { openDatabase, type SqliteDatabase } from "./ledger/db.js";
 import { createApp } from "./server/app.js";
+import { mountDemoRoutes } from "./server/demo-routes.js";
 import { InMemorySnapshotStore, type SnapshotStore } from "./storage/snapshots.js";
 
 export interface StartLiveOrReplayCommand {
@@ -549,6 +559,145 @@ export async function startRelayServer(
   };
 }
 
+export interface StartDemoServerOptions {
+  port: number;
+  dbPath: string;
+  reset?: boolean;
+  host?: string;
+  snapshotDir?: string;
+  timers?: TimerAdapter;
+}
+
+export interface RunningDemoHandle extends RunningRelayHandle {
+  mock: MockUpstreamHandle;
+  verifiedDemo: VerifiedDemoDatabase;
+}
+
+export async function startDemoServer(
+  options: StartDemoServerOptions,
+): Promise<RunningDemoHandle> {
+  const verifiedDemo = openVerifiedDemoDatabase(options.dbPath, {
+    reset: options.reset ?? false,
+    ...(options.snapshotDir ? { snapshotDir: options.snapshotDir } : {}),
+  });
+
+  let mock: MockUpstreamHandle | undefined;
+  let engine: RelayEngine | undefined;
+  let server: ServerType | undefined;
+
+  try {
+    mock = await startScriptedDemoMock(verifiedDemo.db);
+    const config = buildDemoConfig({
+      upstreamUrl: mock.url,
+      port: options.port,
+      dbPath: verifiedDemo.dbPath,
+      snapshotDir: verifiedDemo.snapshotDir,
+      ...(options.host ? { host: options.host } : {}),
+    });
+
+    const ledger = new BudgetLedger(
+      verifiedDemo.db,
+      options.timers ? { now: () => options.timers!.now() } : {},
+    );
+    const mockRef = mock;
+    engine = new RelayEngine({
+      config,
+      ledger,
+      snapshotStore: verifiedDemo.snapshotStore,
+      mode: "demo",
+      ...(options.timers ? { timers: options.timers } : {}),
+      getDemoStats: () => ({ mock_arrivals: mockRef.getArrivals() }),
+    });
+
+    const app = createApp(engine, {
+      demoStatusProvider: () => ({ mock_arrivals: mockRef.getArrivals() }),
+    });
+    mountDemoRoutes(app);
+
+    engine.start();
+
+    server = await new Promise<ServerType>((resolvePromise, rejectPromise) => {
+      const srv = serve(
+        {
+          fetch: app.fetch,
+          hostname: config.server.host,
+          port: config.server.port,
+        },
+        () => resolvePromise(srv),
+      );
+      srv.on("error", rejectPromise);
+    });
+
+    const address = server.address() as AddressInfo | null;
+    const boundPort = address?.port ?? config.server.port;
+    const runningServer = server;
+    const runningEngine = engine;
+    const runningMock = mock;
+
+    let closed = false;
+    const close = async (): Promise<void> => {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      // §7.3 graceful shutdown sequence:
+      // 1. Stop scheduler & prune timers
+      runningEngine.stopTimers();
+      // 2. Close relay HTTP server and mock upstream
+      try {
+        await closeNodeServer(runningServer);
+      } catch {
+        // Ignore already-closed server
+      }
+      try {
+        await runningMock.close();
+      } catch {
+        // Ignore already-closed mock
+      }
+      // 3. Drain/cancel and finalize in-flight work
+      await runningEngine.shutdown({ abortInFlight: true });
+      // 4. Close SQLite and release single-owner demo lock
+      verifiedDemo.close();
+    };
+
+    return {
+      server: runningServer,
+      engine: runningEngine,
+      db: verifiedDemo.db,
+      mock: runningMock,
+      verifiedDemo,
+      port: boundPort,
+      host: config.server.host,
+      close,
+    };
+  } catch (err) {
+    engine?.stopTimers();
+    if (server) {
+      try {
+        await closeNodeServer(server);
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+    if (mock) {
+      try {
+        await mock.close();
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+    if (engine) {
+      try {
+        await engine.shutdown({ abortInFlight: true });
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+    verifiedDemo.close();
+    throw err;
+  }
+}
+
 export interface RunCliDependencies {
   stdout?: (line: string) => void;
   stderr?: (line: string) => void;
@@ -596,10 +745,51 @@ export async function runCli(
     if (deps.demoRunner) {
       return deps.demoRunner(parsed);
     }
-    stderr(
-      "Demo mode runner is not wired yet (implemented in Phase 6).",
-    );
-    return 1;
+
+    let handle: RunningDemoHandle;
+    try {
+      handle = await startDemoServer({
+        port: parsed.port,
+        dbPath: parsed.dbPath,
+        reset: parsed.reset,
+      });
+    } catch (err) {
+      stderr(
+        `Failed to start YOINK demo: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return 1;
+    }
+
+    const baseUrl = `http://${handle.host}:${handle.port}`;
+    stdout(`YOINK (demo) listening on ${baseUrl}`);
+    stdout(`  Status dashboard: ${baseUrl}/demo/status`);
+    stdout(`  Feed viewer:      ${baseUrl}/demo/feed`);
+    stdout(`  Demo SQLite DB:   ${handle.verifiedDemo.dbPath}`);
+
+    return await new Promise<number>((resolveExit) => {
+      let shuttingDown = false;
+      const onSignal = (signal: NodeJS.Signals) => {
+        if (shuttingDown) {
+          return;
+        }
+        shuttingDown = true;
+        stdout(`Received ${signal}; shutting down demo cleanly...`);
+        process.off("SIGINT", onSignal);
+        process.off("SIGTERM", onSignal);
+        void handle
+          .close()
+          .then(() => resolveExit(0))
+          .catch((err) => {
+            stderr(
+              `Error during demo shutdown: ${err instanceof Error ? err.message : String(err)}`,
+            );
+            resolveExit(1);
+          });
+      };
+
+      process.on("SIGINT", onSignal);
+      process.on("SIGTERM", onSignal);
+    });
   }
 
   let config: NormalizedConfig;
