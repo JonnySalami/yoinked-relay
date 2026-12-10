@@ -9,9 +9,9 @@
 - **Repository:** `yoinked-relay` (public OSS repo; CLI binary: `yoink`)
 - **Branch:** `main`
 - **Active Milestone:** Milestone 1 — YOINK v0.1 (Phases 0–7)
-- **Last Verified State:** Phase 0 committed locally (`080a65f`, push pending GitHub OAuth `workflow` scope for `.github/workflows/ci.yml`); Phase 1 complete and verified locally (`typecheck`, `build`, `17/17` tests passing on Node `v26.15.0`); awaiting manual review before Phase 2
+- **Last Verified State:** Phase 1 committed locally (`d973bde`); Phase 2 complete and verified locally (`typecheck`, `build`, `29/29` tests passing on Node `v26.15.0`); awaiting manual review before Phase 3 (remote push still pending GitHub OAuth `workflow` scope for `.github/workflows/ci.yml`)
 - **Last Agent:** Antigravity
-- **Next Immediate Action:** Manual review & commit of Phase 1 (and push with `workflow` scope), then execute **Phase 2** (`src/ledger/db.ts`, `src/ledger/budget-ledger.ts`, `test/ledger.test.ts`).
+- **Next Immediate Action:** Manual review & commit of Phase 2, then execute **Phase 3** (`src/shaper/body.ts`, `src/shaper/projector.ts`, `src/shaper/contract.ts`, `test/shaper.test.ts`).
 
 ---
 
@@ -42,9 +42,9 @@
 - [x] Add `test/config.test.ts` (including loading literal NOAA YAML, rejecting Markdown URLs, missing `root_type`, and object-root `min_items`)
 
 ### Phase 2: SQLite Credit Ledger & Atomic Reservations (`src/ledger/`)
-- [ ] Implement `db.ts`: Node 24/26 adapter, `{ timeout: 250 }`, `PRAGMA journal_mode = WAL`, `synchronous = FULL`, `foreign_keys = ON`, read-back verification (`wal` + `2`) on file-backed DBs, `PRAGMA user_version = 1` schema versioning/migration guard, §4.2 DDL (including `storage_restricted` & `reuse_blocked`), and compile-time + runtime sync `runImmediateTransaction()`
-- [ ] Implement `budget-ledger.ts`: atomic `tryReserveCredit()` (checks `budget_backoff`, rolling window `used`, persisted `feed_state.last_attempt_at_ms` -> `pacing_wait`, inserts reservation + updates `last_attempt_at_ms` in same transaction), `finalizeReservation()`, `getBudgetStats()`, per-budget `pruneExpiredReservations()`, and §5.6 payload invalidation + `reuse_blocked` helpers
-- [ ] Add `test/ledger.test.ts` (weighted cap, WAL/FULL read-back, child-process crash persistence, rollback atomicity between reservation & timestamp, per-budget pruning across 10m + 24h windows, `allowSnapshot: false` NULL payload)
+- [x] Implement `db.ts`: Node 24/26 adapter, `{ timeout: 250 }`, `PRAGMA journal_mode = WAL`, `synchronous = FULL`, `foreign_keys = ON`, read-back verification (`wal` + `2`) on file-backed DBs, `PRAGMA user_version = 1` schema versioning/migration guard, §4.2 DDL (including `storage_restricted` & `reuse_blocked`), and compile-time + runtime sync `runImmediateTransaction()`
+- [x] Implement `budget-ledger.ts`: atomic `tryReserveCredit()` (checks `budget_backoff`, rolling window `used`, persisted `feed_state.last_attempt_at_ms` -> `pacing_wait`, inserts reservation + updates `last_attempt_at_ms` in same transaction), `finalizeReservation()`, `getBudgetStats()`, per-budget `pruneExpiredReservations()`, and §5.6 payload invalidation + `reuse_blocked` helpers
+- [x] Add `test/ledger.test.ts` (weighted cap, WAL/FULL read-back, child-process crash persistence, rollback atomicity between reservation & timestamp, per-budget pruning across 10m + 24h windows, `allowSnapshot: false` NULL payload)
 
 ### Phase 3: Bounded Body Reader, Edge Shaper & Contract Firewall (`src/shaper/`)
 - [ ] Implement `body.ts`: `readBoundedBody()` enforcing `max_body_bytes` via `Content-Length` + streaming chunks
@@ -96,3 +96,4 @@
 | 2026-12-10 | Setup | Froze `FRAMEWORK.md` (Blueprint v0.3) and aligned `HANDOFF.md` to Phases 0–7 | Blueprint v0.3 reviewed & locked | Execute Phase 0 |
 | 2026-12-10 | Antigravity | Committed & pushed docs baseline (`a457d01`); completed Phase 0 bootstrap (`yoinked-relay`, `yoink` CLI bin, strict TS configs, `node-sqlite.d.ts`, CI matrix, `sqlite-smoke.test.ts`) | `typecheck`, `build`, and `vitest run` (`1/1` passed) on Node `v26.15.0` | Manual review & commit Phase 0, then Phase 1 |
 | 2026-12-10 | Antigravity | Committed Phase 0 locally (`080a65f`; push blocked on GitHub OAuth `workflow` scope); implemented Phase 1 (`src/config/duration.ts`, `env.ts`, `schema.ts`, `loader.ts`, `examples/noaa-weather.yoink.yaml`, `test/config.test.ts`) | `typecheck`, `build`, and `vitest run` (`17/17` passed) on Node `v26.15.0` | Manual review & commit Phase 1, push with `workflow` scope, then Phase 2 |
+| 2026-12-10 | Antigravity | Committed Phase 1 locally (`d973bde`); implemented Phase 2 (`src/ledger/db.ts`, `src/ledger/budget-ledger.ts`, `test/ledger.test.ts`) | `typecheck`, `build`, and `vitest run` (`29/29` passed) on Node `v26.15.0` | Manual review & commit Phase 2, then Phase 3 |
