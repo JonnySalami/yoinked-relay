@@ -15,7 +15,8 @@ import {
 } from "../src/engine/scheduler.js";
 import { BudgetLedger } from "../src/ledger/budget-ledger.js";
 import { openDatabase, type SqliteDatabase } from "../src/ledger/db.js";
-import { InMemorySnapshotStore } from "../src/storage/snapshots.js";
+import { createApp } from "../src/server/app.js";
+import { InMemorySnapshotStore, type SnapshotStore } from "../src/storage/snapshots.js";
 
 interface ScheduledTask {
   id: number;
@@ -1144,5 +1145,330 @@ describe("freshness threshold, status demand isolation, 429/503 backoff, and qua
 
     // SQLite closes cleanly with zero dangling writes
     expect(() => db.close()).not.toThrow();
+  });
+});
+
+describe("ledger and snapshot write failure recovery", () => {
+  it("resumes fetching after one finalize failure and reflects it in /health and status", async () => {
+    const config = parseConfig({
+      budgets: { main: { max_credits: 10, window: "10m", target_utilization: 1.0 } },
+      feeds: { alerts: makeSimpleFeedSpec({ pacing_override: "10s" }) },
+    });
+    const timers = new FakeTimerAdapter(100_000);
+    const db = trackDb(openDatabase(":memory:"));
+    const ledger = new BudgetLedger(db, { now: () => timers.now() });
+    let arrivals = 0;
+    const engine = trackEngine(
+      new RelayEngine({
+        config,
+        ledger,
+        snapshotStore: new InMemorySnapshotStore(),
+        timers,
+        fetchImpl: async () => {
+          arrivals += 1;
+          return jsonResponse({ items: [{ id: `a${arrivals}`, severity: "High" }] });
+        },
+      }),
+    );
+    const app = createApp(engine);
+
+    const original = ledger.finalizeReservation.bind(ledger);
+    let failuresLeft = 1;
+    ledger.finalizeReservation = (params) => {
+      if (failuresLeft > 0) {
+        failuresLeft -= 1;
+        throw new Error("disk I/O error");
+      }
+      return original(params);
+    };
+
+    engine.start();
+    await engine.readFeed("alerts");
+    expect(arrivals).toBe(1);
+
+    const failed = engine.getStatus();
+    expect(failed.ledger_ok).toBe(false);
+    expect(failed.feeds.alerts?.last_attempt_status).toBe("ledger_error");
+    expect(failed.feeds.alerts?.last_error_detail).toBe("disk I/O error");
+    const unhealthy = await app.request("/health");
+    expect(unhealthy.status).toBe(503);
+
+    await timers.advanceBy(10_000);
+    expect(arrivals).toBe(2);
+    expect(engine.getStatus().ledger_ok).toBe(true);
+    expect(engine.getStatus().feeds.alerts?.last_attempt_status).toBe("ok");
+    const healthy = await app.request("/health");
+    expect(healthy.status).toBe(200);
+    expect(await healthy.json()).toMatchObject({ status: "ok" });
+  });
+
+  it("finalizes ok, publishes to memory, and avoids cleanupFailed when snapshot write throws once", async () => {
+    const config = parseConfig({
+      budgets: { main: { max_credits: 10, window: "10m", target_utilization: 1.0 } },
+      feeds: { alerts: makeSimpleFeedSpec({ pacing_override: "10s" }) },
+    });
+    const timers = new FakeTimerAdapter(100_000);
+    const db = trackDb(openDatabase(":memory:"));
+    const ledger = new BudgetLedger(db, { now: () => timers.now() });
+    const inner = new InMemorySnapshotStore();
+    let failuresLeft = 1;
+    const snapshots: SnapshotStore = {
+      read: (id) => inner.read(id),
+      write: (rec) => {
+        if (failuresLeft > 0) {
+          failuresLeft -= 1;
+          throw new Error("ENOSPC");
+        }
+        inner.write(rec);
+      },
+      removeFeedAndTemps: (id) => inner.removeFeedAndTemps(id),
+    };
+    const engine = trackEngine(
+      new RelayEngine({
+        config,
+        ledger,
+        snapshotStore: snapshots,
+        timers,
+        fetchImpl: async () => jsonResponse({ items: [{ id: "new", severity: "High" }] }),
+      }),
+    );
+    engine.start();
+
+    const res = await engine.readFeed("alerts");
+    expect(res).toMatchObject({ kind: "ok", payload: [{ id: "new", severity: "High" }] });
+    const row = db
+      .prepare("SELECT status FROM budget_reservations WHERE feed_id = ?")
+      .get("alerts") as { status: string };
+    expect(row.status).toBe("ok");
+    const feed = engine.getStatus().feeds.alerts;
+    expect(feed?.last_attempt_status).toBe("ok");
+    expect(feed?.last_error_detail).toContain("ENOSPC");
+    expect(engine.getStatus().ledger_ok).toBe(true);
+
+    const again = await engine.readFeed("alerts");
+    expect(again).toMatchObject({ kind: "ok", payload: [{ id: "new", severity: "High" }] });
+  });
+
+  it("keeps reuse_blocked when the recovery snapshot write throws and reports a disk failure, not no-store", async () => {
+    const config = parseConfig({
+      budgets: { main: { max_credits: 10, window: "10m", target_utilization: 1.0 } },
+      feeds: { alerts: makeSimpleFeedSpec({ pacing_override: "10s" }) },
+    });
+    const timers = new FakeTimerAdapter(100_000);
+    const db = trackDb(openDatabase(":memory:"));
+    const ledger = new BudgetLedger(db, { now: () => timers.now() });
+    const inner = new InMemorySnapshotStore();
+    let writeFailuresLeft = 1;
+    const snapshots: SnapshotStore = {
+      read: (id) => inner.read(id),
+      write: (rec) => {
+        if (writeFailuresLeft > 0) {
+          writeFailuresLeft -= 1;
+          throw new Error("EIO");
+        }
+        inner.write(rec);
+      },
+      removeFeedAndTemps: (id) => inner.removeFeedAndTemps(id),
+    };
+    let arrivals = 0;
+    const engine = trackEngine(
+      new RelayEngine({
+        config,
+        ledger,
+        snapshotStore: snapshots,
+        timers,
+        fetchImpl: async () => {
+          arrivals += 1;
+          return jsonResponse(
+            { items: [{ id: `a${arrivals}`, severity: "High" }] },
+            arrivals === 1 ? { headers: { "cache-control": "no-store" } } : {},
+          );
+        },
+      }),
+    );
+    engine.start();
+
+    const blocked = await engine.readFeed("alerts");
+    expect(blocked).toMatchObject({ kind: "unavailable", reason: "storage_restricted" });
+    expect(ledger.getFeedState("alerts")?.reuse_blocked).toBe(true);
+
+    await timers.advanceBy(10_000);
+    const res = await engine.readFeed("alerts");
+    expect(arrivals).toBe(2);
+    expect(res).toMatchObject({
+      kind: "unavailable",
+      status: 503,
+      reason: "snapshot_write_failed",
+    });
+    if (res.kind === "unavailable") {
+      expect(res.error).toContain("Snapshot write failed");
+      expect(res.error).not.toContain("no-store");
+    }
+
+    const rows = db
+      .prepare("SELECT status FROM budget_reservations ORDER BY id")
+      .all() as Array<{ status: string }>;
+    expect(rows.map((r) => r.status)).toEqual(["storage_restricted", "ok"]);
+    const persisted = ledger.getFeedState("alerts");
+    expect(persisted?.reuse_blocked).toBe(true);
+    expect(persisted?.last_valid_payload).toBeNull();
+    expect(inner.read("alerts")).toBeNull();
+    expect(engine.getStatus().feeds.alerts?.freshness_state).toBe("unavailable");
+  });
+
+  it("reflects reservation-side ledger failures in ledger_ok and clears on the next granted reservation", async () => {
+    const config = parseConfig({
+      budgets: { main: { max_credits: 10, window: "10m", target_utilization: 1.0 } },
+      feeds: { alerts: makeSimpleFeedSpec({ pacing_override: "10s" }) },
+    });
+    const timers = new FakeTimerAdapter(100_000);
+    const db = trackDb(openDatabase(":memory:"));
+    const ledger = new BudgetLedger(db, { now: () => timers.now() });
+    let arrivals = 0;
+    const engine = trackEngine(
+      new RelayEngine({
+        config,
+        ledger,
+        snapshotStore: new InMemorySnapshotStore(),
+        timers,
+        fetchImpl: async () => {
+          arrivals += 1;
+          return jsonResponse({ items: [{ id: "a", severity: "High" }] });
+        },
+      }),
+    );
+    const app = createApp(engine);
+
+    const original = ledger.tryReserveCredit.bind(ledger);
+    let failuresLeft = 1;
+    ledger.tryReserveCredit = (params) => {
+      if (failuresLeft > 0) {
+        failuresLeft -= 1;
+        return {
+          granted: false,
+          reason: "ledger_error",
+          usedCredits: 0,
+          remainingCredits: 0,
+          errorDetail: "database is locked",
+        };
+      }
+      return original(params);
+    };
+
+    engine.start();
+    await engine.readFeed("alerts");
+    expect(arrivals).toBe(0);
+    const status = engine.getStatus();
+    expect(status.ledger_ok).toBe(false);
+    expect(status.last_ledger_error).toBe("database is locked");
+    expect(status.feeds.alerts?.last_attempt_status).toBe("ledger_error");
+    expect((await app.request("/health")).status).toBe(503);
+
+    await timers.advanceBy(10_000);
+    expect(arrivals).toBe(1);
+    expect(engine.getStatus().ledger_ok).toBe(true);
+    expect((await app.request("/health")).status).toBe(200);
+  });
+
+  it("keeps /health 503 after a granted reservation until a finalize succeeds", async () => {
+    const config = parseConfig({
+      budgets: { main: { max_credits: 10, window: "10m", target_utilization: 1.0 } },
+      feeds: { alerts: makeSimpleFeedSpec({ pacing_override: "10s" }) },
+    });
+    const timers = new FakeTimerAdapter(100_000);
+    const db = trackDb(openDatabase(":memory:"));
+    const ledger = new BudgetLedger(db, { now: () => timers.now() });
+    const engine = trackEngine(
+      new RelayEngine({
+        config,
+        ledger,
+        snapshotStore: new InMemorySnapshotStore(),
+        timers,
+        fetchImpl: async () => jsonResponse({ items: [{ id: "a", severity: "High" }] }),
+      }),
+    );
+    const app = createApp(engine);
+
+    const original = ledger.finalizeReservation.bind(ledger);
+    let failuresLeft = 2;
+    let granted = 0;
+    const originalReserve = ledger.tryReserveCredit.bind(ledger);
+    ledger.tryReserveCredit = (params) => {
+      const res = originalReserve(params);
+      if (res.granted) {
+        granted += 1;
+      }
+      return res;
+    };
+    ledger.finalizeReservation = (params) => {
+      if (failuresLeft > 0) {
+        failuresLeft -= 1;
+        throw new Error("finalize boom");
+      }
+      return original(params);
+    };
+
+    engine.start();
+    await engine.readFeed("alerts");
+    expect((await app.request("/health")).status).toBe(503);
+
+    // Second reservation is granted, but its finalize also fails: still unhealthy.
+    await timers.advanceBy(10_000);
+    expect(granted).toBe(2);
+    expect(engine.getStatus().ledger_ok).toBe(false);
+    expect((await app.request("/health")).status).toBe(503);
+
+    // Third reservation is granted and its finalize succeeds: healthy again.
+    await timers.advanceBy(10_000);
+    expect(granted).toBe(3);
+    expect(engine.getStatus().ledger_ok).toBe(true);
+    expect((await app.request("/health")).status).toBe(200);
+  });
+
+  it("retries a reservation-side ledger error within 30s even with a long pacing interval", async () => {
+    const config = parseConfig({
+      budgets: { main: { max_credits: 10, window: "10m", target_utilization: 1.0 } },
+      feeds: { alerts: makeSimpleFeedSpec({ pacing_override: "5m" }) },
+    });
+    const timers = new FakeTimerAdapter(100_000);
+    const db = trackDb(openDatabase(":memory:"));
+    const ledger = new BudgetLedger(db, { now: () => timers.now() });
+    let arrivals = 0;
+    const engine = trackEngine(
+      new RelayEngine({
+        config,
+        ledger,
+        snapshotStore: new InMemorySnapshotStore(),
+        timers,
+        fetchImpl: async () => {
+          arrivals += 1;
+          return jsonResponse({ items: [{ id: "a", severity: "High" }] });
+        },
+      }),
+    );
+    const original = ledger.tryReserveCredit.bind(ledger);
+    let failuresLeft = 1;
+    ledger.tryReserveCredit = (params) => {
+      if (failuresLeft > 0) {
+        failuresLeft -= 1;
+        return {
+          granted: false,
+          reason: "ledger_error",
+          usedCredits: 0,
+          remainingCredits: 0,
+          errorDetail: "busy",
+        };
+      }
+      return original(params);
+    };
+
+    engine.start();
+    await engine.readFeed("alerts");
+    expect(arrivals).toBe(0);
+    await timers.advanceBy(29_000);
+    expect(arrivals).toBe(0);
+    await timers.advanceBy(1_000);
+    expect(arrivals).toBe(1);
+    expect(engine.getStatus().ledger_ok).toBe(true);
   });
 });

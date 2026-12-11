@@ -32,6 +32,7 @@ export type UnavailableReason =
   | "upstream_failed"
   | "quarantined"
   | "storage_restricted"
+  | "snapshot_write_failed"
   | "ledger_error"
   | "retention_disabled"
   | "no_snapshot";
@@ -107,6 +108,8 @@ export interface RelayStatus {
   mode: RelayMode;
   now_ms: number;
   uptime_sec: number;
+  ledger_ok: boolean;
+  last_ledger_error: string | null;
   budgets: Record<string, BudgetStatusEntry>;
   feeds: Record<string, FeedStatusEntry>;
   demo?: {
@@ -137,12 +140,15 @@ interface FeedRuntimeState {
   lastErrorDetail: string | null;
   reuseBlocked: boolean;
   cleanupFailed: boolean;
+  /** reuse_blocked was kept because a snapshot disk write failed (not a genuine no-store). */
+  snapshotWriteBlocked: boolean;
   upstreamCalls: number;
   quarantinedCount: number;
   quarantineBackoffUntilMs: number | null;
 }
 
 export const STALE_GRACE_MS = 2_000;
+export const RESERVE_ERROR_RETRY_CAP_MS = 30_000;
 export const HOURLY_PRUNE_INTERVAL_MS = 3_600_000;
 
 /**
@@ -257,8 +263,12 @@ function mapOutcomeToUnavailableReason(
         error: "Upstream prohibited response storage (Cache-Control: no-store)",
       };
     case "ledger_error":
-    case "snapshot_write_failed":
       return { reason: "ledger_error", error: "Persistence failure" };
+    case "snapshot_write_failed":
+      return {
+        reason: "snapshot_write_failed",
+        error: "Snapshot write or cleanup failed",
+      };
     default:
       return {
         reason: "upstream_failed",
@@ -286,7 +296,9 @@ export class RelayEngine {
   private pruneHandle: TimerHandle | null = null;
   private shutdownController = new AbortController();
   private stopped = false;
-  private ledgerBroken = false;
+  private reserveError: { detail: string; seq: number } | null = null;
+  private finalizeError: { detail: string; seq: number } | null = null;
+  private ledgerErrorSeq = 0;
 
   constructor(options: RelayEngineOptions) {
     this.config = options.config;
@@ -324,6 +336,7 @@ export class RelayEngine {
         lastErrorDetail: persisted?.last_error_detail ?? null,
         reuseBlocked: persisted?.reuse_blocked ?? false,
         cleanupFailed: false,
+        snapshotWriteBlocked: false,
         upstreamCalls: 0,
         quarantinedCount: 0,
         quarantineBackoffUntilMs: null,
@@ -493,6 +506,15 @@ export class RelayEngine {
     return promise;
   }
 
+  private getLastLedgerError(): string | null {
+    const r = this.reserveError;
+    const f = this.finalizeError;
+    if (r !== null && f !== null) {
+      return r.seq > f.seq ? r.detail : f.detail;
+    }
+    return (r ?? f)?.detail ?? null;
+  }
+
   private async executeRefresh(feedId: string): Promise<RefreshOutcome> {
     const feed = this.config.feeds[feedId];
     const state = this.feedStates.get(feedId);
@@ -505,9 +527,6 @@ export class RelayEngine {
     }
     if (this.stopped) {
       return { attempted: false, reason: "stopped" };
-    }
-    if (this.ledgerBroken) {
-      return { attempted: false, reason: "ledger_error" };
     }
     if (!this.scheduler.isActive(feedId)) {
       return { attempted: false, reason: "sleeping" };
@@ -544,6 +563,16 @@ export class RelayEngine {
     });
 
     if (!reservation.granted) {
+      if (reservation.reason === "ledger_error") {
+        // No credit was spent; the ledger's pacing_wait check still guards early fetches.
+        return this.recordLedgerFailure(
+          "reserve",
+          feedId,
+          state,
+          new Error(reservation.errorDetail ?? "Ledger reservation failed"),
+          nowMs + Math.min(effectiveIntervalMs, RESERVE_ERROR_RETRY_CAP_MS),
+        );
+      }
       if (reservation.retryAfterMs !== undefined) {
         this.scheduler.scheduleFeedAt(feedId, reservation.retryAfterMs);
       }
@@ -555,6 +584,8 @@ export class RelayEngine {
           : {}),
       };
     }
+
+    this.reserveError = null;
 
     // Committed reservation starts the pacing interval immediately (§6.3 #3)
     state.lastAttemptAtMs = nowMs;
@@ -591,6 +622,7 @@ export class RelayEngine {
     // §5.6 #1 & #2: Inspect Cache-Control: no-store BEFORE reading or logging body bytes
     if (hasNoStoreDirective(response.headers)) {
       state.reuseBlocked = true;
+      state.snapshotWriteBlocked = false;
       state.validPayload = null;
       state.validAtMs = null;
       await releaseResponseBody(response);
@@ -614,12 +646,9 @@ export class RelayEngine {
         });
         backoffUntilMs = finalized.backoffAppliedUntilMs;
       } catch (err) {
-        this.ledgerBroken = true;
-        state.lastAttemptStatus = "storage_restricted";
-        state.lastErrorDetail =
-          err instanceof Error ? err.message : String(err);
-        return { attempted: true, reason: "ledger_error" };
+        return this.recordLedgerFailure("finalize", feed.id, state, err, nextPacingMs);
       }
+      this.finalizeError = null;
 
       try {
         this.snapshotStore.removeFeedAndTemps(feed.id);
@@ -708,6 +737,7 @@ export class RelayEngine {
     const completedAtMs = this.timers.now();
     const payloadJson = JSON.stringify(shaped.data);
 
+    let diskError: string | null = null;
     if (feed.retention.allow_snapshot) {
       try {
         this.snapshotStore.write({
@@ -716,15 +746,7 @@ export class RelayEngine {
           payload: shaped.data,
         });
       } catch (err) {
-        const detail = `Snapshot write failed: ${err instanceof Error ? err.message : String(err)}`;
-        state.cleanupFailed = true;
-        state.lastErrorDetail = detail;
-        this.scheduler.scheduleFeedAt(feed.id, nextPacingMs);
-        return {
-          attempted: true,
-          reason: "snapshot_write_failed",
-          retryAfterMs: nextPacingMs,
-        };
+        diskError = `Snapshot write failed: ${err instanceof Error ? err.message : String(err)}`;
       }
     } else if (state.cleanupFailed) {
       try {
@@ -741,6 +763,10 @@ export class RelayEngine {
       }
     }
 
+    // A failed disk write must not clear a durable reuse block (§5.6 #5 ordering).
+    const keepBlock = diskError !== null && state.reuseBlocked;
+    const persistPayload = feed.retention.allow_snapshot && !keepBlock;
+
     try {
       this.ledger.finalizeReservation({
         reservationId: reservation.reservationId,
@@ -749,26 +775,56 @@ export class RelayEngine {
         status: "ok",
         httpStatus: response.status,
         completedAtMs,
-        allowSnapshot: feed.retention.allow_snapshot,
-        validPayloadJson: feed.retention.allow_snapshot ? payloadJson : null,
+        allowSnapshot: persistPayload,
+        validPayloadJson: persistPayload ? payloadJson : null,
+        ...(keepBlock ? { preserveReuseBlock: true } : {}),
       });
     } catch (err) {
-      this.ledgerBroken = true;
-      state.lastErrorDetail = err instanceof Error ? err.message : String(err);
-      return { attempted: true, reason: "ledger_error" };
+      return this.recordLedgerFailure("finalize", feed.id, state, err, nextPacingMs);
     }
+    this.finalizeError = null;
 
-    // Publish to memory only after durable snapshot (if enabled) and SQLite commit succeed
-    state.validPayload = shaped.data;
-    state.validAtMs = completedAtMs;
-    state.reuseBlocked = false;
-    state.cleanupFailed = false;
-    state.quarantineBackoffUntilMs = null;
     state.lastAttemptStatus = "ok";
-    state.lastErrorDetail = null;
+    if (keepBlock) {
+      state.snapshotWriteBlocked = true;
+      state.lastErrorDetail = diskError;
+    } else {
+      // Publish to memory only after the SQLite commit succeeds
+      state.validPayload = shaped.data;
+      state.validAtMs = completedAtMs;
+      state.reuseBlocked = false;
+      state.snapshotWriteBlocked = false;
+      state.cleanupFailed = false;
+      state.quarantineBackoffUntilMs = null;
+      state.lastErrorDetail = diskError;
+    }
 
     this.scheduler.scheduleFeedAt(feed.id, nextPacingMs);
     return { attempted: true, reason: "ok" };
+  }
+
+  /**
+   * A failed finalize leaves the row 'reserved', which still counts against the cap,
+   * so safety holds without a permanent latch: record the error and keep ticking.
+   */
+  private recordLedgerFailure(
+    kind: "reserve" | "finalize",
+    feedId: string,
+    state: FeedRuntimeState,
+    err: unknown,
+    nextPacingMs: number,
+  ): RefreshOutcome {
+    const detail = err instanceof Error ? err.message : String(err);
+    const entry = { detail, seq: ++this.ledgerErrorSeq };
+    if (kind === "reserve") {
+      this.reserveError = entry;
+    } else {
+      this.finalizeError = entry;
+    }
+    state.lastAttemptStatus = "ledger_error";
+    state.lastErrorDetail = detail;
+    this.scheduler.scheduleFeedAt(feedId, nextPacingMs);
+    return { attempted: true, reason: "ledger_error", retryAfterMs: nextPacingMs };
   }
 
   private finalizeAndScheduleFailure(params: {
@@ -796,12 +852,15 @@ export class RelayEngine {
       });
       backoffUntilMs = finalized.backoffAppliedUntilMs;
     } catch (err) {
-      this.ledgerBroken = true;
-      params.state.lastAttemptStatus = params.status;
-      params.state.lastErrorDetail =
-        err instanceof Error ? err.message : String(err);
-      return { attempted: true, reason: "ledger_error" };
+      return this.recordLedgerFailure(
+        "finalize",
+        params.feed.id,
+        params.state,
+        err,
+        params.nextPacingMs,
+      );
     }
+    this.finalizeError = null;
 
     params.state.lastAttemptStatus = params.status;
     params.state.lastErrorDetail = params.errorDetail;
@@ -836,12 +895,15 @@ export class RelayEngine {
         completedAtMs,
       });
     } catch (err) {
-      this.ledgerBroken = true;
-      params.state.lastAttemptStatus = "quarantined";
-      params.state.lastErrorDetail =
-        err instanceof Error ? err.message : String(err);
-      return { attempted: true, reason: "ledger_error" };
+      return this.recordLedgerFailure(
+        "finalize",
+        params.feed.id,
+        params.state,
+        err,
+        params.nextPacingMs,
+      );
     }
+    this.finalizeError = null;
 
     params.state.quarantinedCount += 1;
     params.state.quarantineBackoffUntilMs =
@@ -988,12 +1050,15 @@ export class RelayEngine {
 
       if (state.reuseBlocked || state.cleanupFailed) {
         const retryAfterSec = toRetryAfterSec(outcome.retryAfterMs, afterNowMs);
+        const diskFailure = state.snapshotWriteBlocked;
         return {
           kind: "unavailable",
           feedId,
           status: 503,
-          reason: "storage_restricted",
-          error: "Upstream response prohibited storage (Cache-Control: no-store)",
+          reason: diskFailure ? "snapshot_write_failed" : "storage_restricted",
+          error: diskFailure
+            ? "Snapshot write failed; feed reuse remains blocked until a snapshot can be stored"
+            : "Upstream response prohibited storage (Cache-Control: no-store)",
           ...(retryAfterSec !== undefined ? { retryAfterSec } : {}),
         };
       }
@@ -1146,6 +1211,8 @@ export class RelayEngine {
       mode: this.mode,
       now_ms: nowMs,
       uptime_sec: uptimeSec,
+      ledger_ok: this.reserveError === null && this.finalizeError === null,
+      last_ledger_error: this.getLastLedgerError(),
       budgets: budgetsOut,
       feeds: feedsOut,
     };

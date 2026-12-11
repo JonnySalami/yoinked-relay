@@ -55,6 +55,8 @@ export interface FinalizeReservationParams {
   retryAfterHeader?: string | null;
   allowSnapshot?: boolean;
   validPayloadJson?: string | null;
+  /** When true, an 'ok' finalize keeps the durable reuse_blocked flag and stores no payload. */
+  preserveReuseBlock?: boolean;
 }
 
 export interface FinalizeReservationResult {
@@ -403,15 +405,21 @@ export class BudgetLedger {
             `INSERT INTO feed_state (
                feed_id, last_valid_payload, last_valid_at_ms, last_attempt_status, last_error_detail, reuse_blocked
              )
-             VALUES (?, ?, ?, 'ok', NULL, 0)
+             VALUES (?, ?, ?, 'ok', NULL, ?)
              ON CONFLICT(feed_id) DO UPDATE SET
                last_valid_payload = excluded.last_valid_payload,
                last_valid_at_ms = excluded.last_valid_at_ms,
                last_attempt_status = 'ok',
                last_error_detail = NULL,
-               reuse_blocked = 0`,
+               reuse_blocked = CASE WHEN ? = 1 THEN feed_state.reuse_blocked ELSE 0 END`,
           )
-          .run(params.feedId, persistedPayload, persistedValidAtMs);
+          .run(
+            params.feedId,
+            persistedPayload,
+            persistedValidAtMs,
+            params.preserveReuseBlock ? 1 : 0,
+            params.preserveReuseBlock ? 1 : 0,
+          );
       } else {
         this.db
           .prepare(

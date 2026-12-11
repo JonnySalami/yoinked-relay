@@ -21,11 +21,14 @@ export function createApp(
     const status = engine.getStatus();
     return c.body(
       JSON.stringify({
-        status: "ok",
+        status: status.ledger_ok ? "ok" : "ledger_error",
         mode: status.mode,
         uptime_sec: status.uptime_sec,
+        ...(status.ledger_ok
+          ? {}
+          : { ledger_ok: false, last_ledger_error: status.last_ledger_error }),
       }),
-      200,
+      status.ledger_ok ? 200 : 503,
       {
         "Content-Type": JSON_CONTENT_TYPE,
         "Cache-Control": "no-store",

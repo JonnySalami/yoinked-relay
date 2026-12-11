@@ -1,5 +1,7 @@
 # yoinked-relay (`yoink`)
 
+[![CI](https://github.com/JonnySalami/yoinked-relay/actions/workflows/ci.yml/badge.svg)](https://github.com/JonnySalami/yoinked-relay/actions/workflows/ci.yml)
+
 > **"I have 500 calls a day. Ten people can open my dashboard, and I want fresh data while they're watching."**
 
 `yoinked-relay` is a zero-infrastructure, budget-aware outbound HTTP `GET` relay for read-heavy third-party APIs (geospatial feeds, weather alerts, telemetry, market data, public civic datasets). It keeps shared upstream quotas within a persistent rolling credit cap, pauses polling when nobody is reading, shapes and validates upstream JSON before caching, and supports single-flag deterministic `--replay` for CI and demos.
@@ -84,6 +86,7 @@ For deterministic CI suites, commit a captured `{ feed_id, captured_at_ms, paylo
   - `Cache-Control: no-store`
   
   `GET /_yoink/status` and `GET /health` never update `last_read_at` or wake a `SLEEPING` feed.
+  `/health` is a readiness signal, not a liveness probe: it returns `503` while the most recent ledger write failed, so do not use it to decide whether to restart the process.
 - **Secret Safety:** `${ENV_VAR}` placeholders in `upstream` and `headers` fail fast at boot when unset or empty; `yoink doctor` redacts all query parameter values (`[REDACTED]`) and prints header key names only.
 
 ---
