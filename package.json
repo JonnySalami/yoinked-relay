@@ -1,6 +1,6 @@
 {
   "name": "yoinked-relay",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Budget-aware outbound API relay with persistent credit caps, demand-driven idle pause, typed payload contracts, and deterministic replay.",
   "type": "module",
   "license": "MIT",
